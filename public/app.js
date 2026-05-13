@@ -51,6 +51,8 @@
 
     batteryCanvas: $('#batteryChart'),
     signalCanvas: $('#signalChart'),
+    chartsArea: $('#chartsArea'),
+    chartEmpty: $('#chartEmpty'),
     rangeTabs: document.querySelectorAll('.tab'),
 
     settingsBtn: $('#settingsBtn'),
@@ -116,7 +118,25 @@
     if (l.signal_strength_dbm != null && l.signal_strength_dbm <= WEAK_SIGNAL_DBM) {
       return { kind: 'warn', label: 'Weak signal' };
     }
+    // We have a fresh, non-offline snapshot — but if it carries no actual
+    // health readings at all, we don't actually know the camera is healthy.
+    // (A wired camera will normally still report a signal strength.)
+    if (l.battery_level == null && l.signal_strength_dbm == null) {
+      return { kind: 'unknown', label: 'No reading' };
+    }
     return { kind: 'healthy', label: 'Healthy' };
+  }
+
+  // A camera is "wired" (no battery) when it has a fresh online snapshot but
+  // never reports battery_level. We can't tell from a single null reading
+  // (could be a transient miss), so callers should only show "Wired" when
+  // is_offline is false and we have other signal data.
+  function isLikelyWired(cam) {
+    const l = cam.latest;
+    if (!l || l.is_offline) return false;
+    if (l.battery_level != null || l.battery_level_2 != null) return false;
+    // Has signal but no battery → wired.
+    return l.signal_strength_dbm != null || l.battery_status === 'plugged';
   }
 
   // ---------- fetching ----------
@@ -205,7 +225,7 @@
 
     const batteryDisplay = bat == null
       ? `<div class="metric-value" style="color:var(--text-dim)">—</div>
-         <div class="metric-sub">${l.battery_status === 'plugged' || cam.kind?.toLowerCase().includes('wired') ? 'Wired' : 'No reading'}</div>`
+         <div class="metric-sub">${isLikelyWired(cam) ? 'Wired' : 'No reading'}</div>`
       : `<div class="metric-value">${bat}%${bat2 != null ? ` <span style="font-size:12px;color:var(--text-dim)">/ ${bat2}%</span>` : ''}</div>
          <div class="bar"><div class="bar-fill ${bclass}" style="width:${Math.max(2, bat)}%"></div></div>`;
 
@@ -398,84 +418,58 @@
   }
 
   function drawCharts(points) {
-    const labels = points.map((p) => new Date(p.ts));
-    const battery = points.map((p) => p.battery_level);
-    const signal = points.map((p) => p.signal_strength_dbm);
+    // Always tear down old charts first; safe to call with no charts present.
+    if (batteryChart) { batteryChart.destroy(); batteryChart = null; }
+    if (signalChart)  { signalChart.destroy();  signalChart  = null; }
 
-    const commonOpts = (ySuggestedMin, ySuggestedMax, yTitle, color) => ({
-      type: 'line',
-      data: {
-        labels,
-        datasets: [
-          {
-            data: yTitle === 'Battery (%)' ? battery : signal,
-            borderColor: color,
-            backgroundColor: color + '22',
-            tension: 0.25,
-            spanGaps: true,
-            pointRadius: 0,
-            pointHoverRadius: 4,
-            fill: true,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        scales: {
-          x: {
-            type: 'time',
-            adapters: { date: {} },
-            ticks: { color: '#8a90a2', maxRotation: 0 },
-            grid: { color: '#eef0f5' },
-          },
-          y: {
-            suggestedMin: ySuggestedMin,
-            suggestedMax: ySuggestedMax,
-            ticks: { color: '#8a90a2' },
-            grid: { color: '#eef0f5' },
-          },
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: { mode: 'index', intersect: false },
-        },
-      },
-    });
+    // Empty state: no history yet for this camera.
+    if (!points || points.length === 0) {
+      els.chartsArea.hidden = true;
+      els.chartEmpty.hidden = false;
+      return;
+    }
+    els.chartsArea.hidden = false;
+    els.chartEmpty.hidden = true;
 
-    // Chart.js 4 doesn't ship a time adapter; fall back to category axis if no adapter.
-    const useTimeAxis = !!(window.Chart && window.Chart._adapters && window.Chart._adapters._date);
+    // Chart.js 4 with chartjs-adapter-date-fns: pass {x: ms-timestamp, y: value}
+    // and use a time scale. The adapter handles all date formatting.
+    const batteryData = points.map((p) => ({ x: p.ts, y: p.battery_level }));
+    const signalData  = points.map((p) => ({ x: p.ts, y: p.signal_strength_dbm }));
 
-    function makeOpts(yMin, yMax, isBattery) {
-      const color = isBattery ? '#1aaa5f' : '#1e88e5';
-      const data = isBattery ? battery : signal;
+    function makeConfig({ data, color, yMin, yMax }) {
       return {
         type: 'line',
         data: {
-          labels: useTimeAxis ? labels : labels.map((d) => d.toLocaleString()),
-          datasets: [
-            {
-              data,
-              borderColor: color,
-              backgroundColor: color + '22',
-              tension: 0.25,
-              spanGaps: true,
-              pointRadius: 0,
-              pointHoverRadius: 4,
-              fill: true,
-              borderWidth: 2,
-            },
-          ],
+          datasets: [{
+            data,
+            borderColor: color,
+            backgroundColor: color + '22',
+            borderWidth: 2,
+            tension: 0.25,
+            // Don't bridge across genuine gaps (offline polls write nulls); breaks
+            // in the line are more honest than fake interpolation.
+            spanGaps: false,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            fill: true,
+          }],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
+          parsing: false, // data is already {x, y} — skip Chart.js's reshaping
           scales: {
-            x: useTimeAxis
-              ? { type: 'time', ticks: { color: '#8a90a2', maxRotation: 0 }, grid: { color: '#eef0f5' } }
-              : { ticks: { color: '#8a90a2', maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }, grid: { color: '#eef0f5' } },
+            x: {
+              type: 'time',
+              ticks: {
+                color: '#8a90a2',
+                maxRotation: 0,
+                autoSkipPadding: 24,
+                maxTicksLimit: 8,
+              },
+              grid: { color: '#eef0f5' },
+            },
             y: {
               suggestedMin: yMin,
               suggestedMax: yMax,
@@ -491,10 +485,14 @@
       };
     }
 
-    if (batteryChart) batteryChart.destroy();
-    if (signalChart) signalChart.destroy();
-    batteryChart = new Chart(els.batteryCanvas, makeOpts(0, 100, true));
-    signalChart = new Chart(els.signalCanvas, makeOpts(-90, -30, false));
+    batteryChart = new Chart(
+      els.batteryCanvas,
+      makeConfig({ data: batteryData, color: '#1aaa5f', yMin: 0,   yMax: 100 })
+    );
+    signalChart = new Chart(
+      els.signalCanvas,
+      makeConfig({ data: signalData,  color: '#1e88e5', yMin: -90, yMax: -30 })
+    );
   }
 
   function closeModal() {
@@ -548,6 +546,10 @@
   }
 
   // ---------- events ----------
+  // Capture the button's original markup once, so we can restore it exactly
+  // after a poll — preserving the <span> wrapper that the mobile CSS rule
+  // (.topbar-actions .btn span { display: none }) targets.
+  const refreshBtnOriginalHtml = els.refreshNowBtn.innerHTML;
   els.refreshNowBtn.addEventListener('click', async () => {
     els.refreshNowBtn.disabled = true;
     els.refreshNowBtn.textContent = 'Polling…';
@@ -559,8 +561,7 @@
     }
     await refresh();
     els.refreshNowBtn.disabled = false;
-    els.refreshNowBtn.innerHTML =
-      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg> Poll now';
+    els.refreshNowBtn.innerHTML = refreshBtnOriginalHtml;
   });
   els.reloadBtn.addEventListener('click', () => refresh());
   els.searchInput.addEventListener('input', () => render());

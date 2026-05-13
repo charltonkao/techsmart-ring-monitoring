@@ -145,13 +145,20 @@
         <button class="tab" data-days="365">1y</button>
       </div>
 
-      <div class="chart-wrap">
-        <div class="chart-title">Battery level (%)</div>
-        <canvas id="batteryChart" height="180"></canvas>
+      <div id="chartsArea">
+        <div class="chart-wrap">
+          <div class="chart-title">Battery level (%)</div>
+          <div class="chart-container"><canvas id="batteryChart"></canvas></div>
+        </div>
+        <div class="chart-wrap">
+          <div class="chart-title">Signal strength (dBm)</div>
+          <div class="chart-container"><canvas id="signalChart"></canvas></div>
+        </div>
       </div>
-      <div class="chart-wrap">
-        <div class="chart-title">Signal strength (dBm)</div>
-        <canvas id="signalChart" height="180"></canvas>
+
+      <div class="chart-empty" id="chartEmpty" hidden>
+        <div class="chart-empty-art">📈</div>
+        <div class="chart-empty-text">No history recorded yet for this camera.<br/>It will appear here once a few polls have run.</div>
       </div>
 
       <div class="modal-meta" id="modalMeta"></div>
@@ -160,7 +167,8 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/date-fns@2.30.0/index.min.js"></script>
+<!-- The .bundle.min.js variant of the adapter includes date-fns inline,
+     so we don't need (and shouldn't load) a separate date-fns script. -->
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 <script src="app.js"></script>
 </body>
