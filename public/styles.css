@@ -455,6 +455,27 @@ html, body {
   color: var(--text-dim);
   margin-bottom: 6px;
 }
+/* Chart.js requires a sized parent when maintainAspectRatio is false —
+   otherwise the canvas can render at 0 height or grow without bound. */
+.chart-container {
+  position: relative;
+  height: 200px;
+  width: 100%;
+}
+.chart-empty {
+  text-align: center;
+  padding: 48px 16px;
+  color: var(--text-soft);
+}
+.chart-empty[hidden] { display: none; }
+.chart-empty-art {
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+.chart-empty-text {
+  font-size: 13px;
+  line-height: 1.5;
+}
 .modal-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

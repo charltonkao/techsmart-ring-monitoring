@@ -71,19 +71,32 @@ function createRingApi() {
 
 /**
  * Pull the live data for a single camera, normalized to our snapshot shape.
- * Tries the camera health endpoint first; falls back to whatever's already on the device object.
+ *
+ * Offline detection strategy (combined signals — any of these → offline):
+ *   1. `camera.data.alerts.connection` — Ring's own connection state. The most
+ *      reliable signal; values include 'online' / 'offline' / 'never_connected'.
+ *      Ring's health endpoint frequently returns stale-but-successful data for
+ *      cameras that are actually offline, so checking only `getHealth()` errors
+ *      under-reports offline state. Anything other than an explicit 'online' is
+ *      treated as offline.
+ *   2. `getHealth()` threw — Ring couldn't even return cached health data.
+ *   3. No usable signal data in the health response (no signal_strength AND no
+ *      battery info) — likely the camera hasn't reported in.
  */
 async function snapshotCamera(camera, locationId, locationName) {
+  const data = camera.data || {};
+  const connectionAlert = data.alerts && data.alerts.connection;
+  const connectionOffline =
+    connectionAlert != null && connectionAlert !== 'online';
+
   let health = null;
-  let isOffline = false;
+  let healthError = null;
   try {
     health = await camera.getHealth();
   } catch (err) {
-    // Camera unreachable — record as offline but still capture what we know.
-    isOffline = true;
+    healthError = err.message || String(err);
   }
 
-  const data = camera.data || {};
   const h = health || {};
 
   // Ring's health payload uses these field names; some firmwares vary, so we
@@ -102,6 +115,12 @@ async function snapshotCamera(camera, locationId, locationName) {
   // Some battery-powered devices have two batteries (battery_life and battery_life_2).
   const bat1 = data.battery_life ?? h.battery_percentage ?? null;
   const bat2 = data.battery_life_2 ?? null;
+
+  // Third offline signal: no usable readings came back at all. (A truly online
+  // camera will return at least signal strength; wired cameras report signal
+  // even when they don't report battery.)
+  const noReadings = dbm == null && bat1 == null && bat2 == null;
+  const isOffline = connectionOffline || healthError != null || noReadings;
 
   return {
     location: { id: String(locationId), name: locationName },
